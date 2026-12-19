@@ -18,39 +18,58 @@ import {
 } from '@react-native/fantom/src/memoryStats';
 import nullthrows from 'nullthrows';
 
-/**
- * These memory limits are set arbitrarily based on the current memory usage,
- * and should be very stable.
- *
- * If you're seeing this test failing after a change, please evaluate whether
- * the memory increase is justified. If it is, you can just update the limits
- * and set a new baseline. Otherwise, please try to optimize your code.
- */
-const MEMORY_LIMITS_KB = {
+// Update the baseline for the affected phase after confirming a regression or
+// improvement is expected. Use measured values, not the edge of the band.
+const MEMORY_BASELINES_KB = {
   beforeFantomSetup: {
-    dev: 610,
+    dev: 600,
     opt: 290,
   },
   fantomSetupDelta: {
-    dev: 70,
-    opt: 30,
+    dev: 66,
+    opt: 25,
   },
   environmentSetupDelta: {
-    dev: 130,
-    opt: 80,
+    dev: 128,
+    opt: 76,
   },
   basicSurfaceRenderDelta: {
-    dev: 420,
-    opt: 220,
+    dev: 411,
+    opt: 217,
+  },
+  basicSurfaceRetainedDelta: {
+    dev: 383,
+    opt: 203,
   },
   feedScreenRenderDelta: {
-    dev: 690,
-    opt: 360,
+    dev: 680,
+    opt: 352,
   },
 };
 
-function limitFor(scenario: keyof typeof MEMORY_LIMITS_KB): number {
-  return MEMORY_LIMITS_KB[scenario][__DEV__ ? 'dev' : 'opt'];
+const BASELINE_TOLERANCE = 0.05;
+
+function expectWithinBaseline(
+  scenario: keyof typeof MEMORY_BASELINES_KB,
+  actualKB: number,
+): void {
+  const mode = __DEV__ ? 'dev' : 'opt';
+  const expectedKB = MEMORY_BASELINES_KB[scenario][mode];
+  const toleranceKB = expectedKB * BASELINE_TOLERANCE;
+  if (
+    actualKB >= expectedKB - toleranceKB &&
+    actualKB <= expectedKB + toleranceKB
+  ) {
+    return;
+  }
+  const guidance = Number.isFinite(actualKB)
+    ? actualKB < expectedKB
+      ? 'Memory decreased by more than 5% (possible optimization). Confirm the improvement and lower the baseline to capture it.'
+      : 'Memory increased by more than 5% (possible regression). Investigate the increase before raising the baseline.'
+    : 'The memory measurement is not finite.';
+  throw new Error(
+    `${scenario} (${mode}): measured ${actualKB.toFixed(2)} KB, expected ${expectedKB} KB ±5%. ${guidance}`,
+  );
 }
 
 const BYTES_PER_KB = 1024;
@@ -131,22 +150,11 @@ describe('Memory baseline', () => {
       })}`,
     );
 
-    expect(heapBeforeFantomSetupKB).toBeGreaterThan(0);
-    expect(heapBeforeFantomSetupKB).toBeLessThanOrEqual(
-      limitFor('beforeFantomSetup'),
-    );
-    expect(fantomSetupDelta).toBeGreaterThan(0);
-    expect(fantomSetupDelta).toBeLessThanOrEqual(limitFor('fantomSetupDelta'));
-    expect(environmentSetupDelta).toBeGreaterThan(0);
-    expect(environmentSetupDelta).toBeLessThanOrEqual(
-      limitFor('environmentSetupDelta'),
-    );
-    expect(renderDelta).toBeLessThanOrEqual(
-      limitFor('basicSurfaceRenderDelta'),
-    );
-    expect(retainedDelta).toBeLessThanOrEqual(
-      limitFor('basicSurfaceRenderDelta'),
-    );
+    expectWithinBaseline('beforeFantomSetup', heapBeforeFantomSetupKB);
+    expectWithinBaseline('fantomSetupDelta', fantomSetupDelta);
+    expectWithinBaseline('environmentSetupDelta', environmentSetupDelta);
+    expectWithinBaseline('basicSurfaceRenderDelta', renderDelta);
+    expectWithinBaseline('basicSurfaceRetainedDelta', retainedDelta);
 
     // All these additional renders that go through the same paths shouldn't
     // increase memory usage by more than 5%, or there's probably a leak.
@@ -171,8 +179,6 @@ describe('Memory baseline', () => {
     const feedRenderDelta = getJSMemoryKB() - heapBeforeFeedRender;
     Fantom.runTask(() => root.destroy());
 
-    expect(feedRenderDelta).toBeLessThanOrEqual(
-      limitFor('feedScreenRenderDelta'),
-    );
+    expectWithinBaseline('feedScreenRenderDelta', feedRenderDelta);
   });
 });
